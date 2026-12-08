@@ -4,6 +4,8 @@ This FPGA image receives legacy LE 1M advertising-channel PDUs and transmits a n
 
 ## Run on hardware
 
+Download `ble37xA9.rbf` and its SHA-256 checksum from the [channel 37 release](https://github.com/aeonik/bladeRF-wiphy/releases/tag/ble37-v0.1.0).
+
 Use a libbladeRF build with `BLADERF_FORMAT_PACKET_META`, its matching bladeRF-cli, and the BLE image. From the root of this repository, compile the host tool and identify your xA9.
 
 ```sh
@@ -45,4 +47,10 @@ python3 ble/tests/test_ble37.py
 
 * **RX.** The sign of the cross product between complex samples one symbol apart estimates the transmitted bit. Four candidate sampling phases independently look for the advertising access address, dewhiten the PDU, and check its 24-bit CRC. The first valid result is emitted once. If the host FIFO cannot accept a complete packet at that point, it is dropped.
 * **RX record.** The first 32-bit word is `0x424C2500 | pdu_size`, followed by the PDU, four octets per little-endian word. The last word uses zero padding. The access address and CRC are consumed in the FPGA.
-* **TX.** A packet-mode USB command ending in `0x37454C42` plays one precomputed Gaussian FSK waveform. The ROM generator constructs the PDU, adds the CRC, whitens it for channel 37, and shapes the samples with BT = 0.5. The TX port returns to zero I/Q between commands.
+* **TX.** One SC16_Q11 trigger sample (I = 55, Q = 177) in a zero-filled TX1 block starts the FPGA waveform ROM. Only the generated beacon samples reach TX1. The ROM generator constructs the PDU, adds the CRC, whitens it for channel 37, and shapes the samples with BT = 0.5. The TX port returns to zero I/Q between commands.
+
+## Hardware verification
+
+On a bladeRF 2.0 micro xA9 with FX3 2.6.0, the FPGA returned 10 live advertising-channel packets to the host. To check TX, the host sent 15 beacon triggers and an independent software decoder matched the complete expected PDU and CRC in captured RX I/Q. It recovered 15 distinct beacons with AD9361 digital loopback enabled and 14 with the normal TX1 and RX1 RF paths on the same board.
+
+The VHDL simulation also matched all 43 independently decoded bursts from a two-second channel 37 capture. The xA9 fit used 7,788 of 113,560 ALMs. TimeQuest reported nonnegative slack in all 184 summary checks with an 80 MHz RF interface constraint for this fixed 4 MS/s image.

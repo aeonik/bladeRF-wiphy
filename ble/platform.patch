@@ -13,18 +13,43 @@ index 2a97c1c9..e7fe7d19 100644
  set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip trigger/trigger.vhd]]
  set_global_assignment -name QIP_FILE  [file normalize [file join $nuand_ip pll_reset/pll_reset.qip]]
  set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip ps_sync/vhdl/ps_sync.vhd]]
+diff --git a/hdl/fpga/platforms/bladerf-micro/constraints/bladerf.sdc b/hdl/fpga/platforms/bladerf-micro/constraints/bladerf.sdc
+index 85b16c3e..cdcc1858 100644
+--- a/hdl/fpga/platforms/bladerf-micro/constraints/bladerf.sdc
++++ b/hdl/fpga/platforms/bladerf-micro/constraints/bladerf.sdc
+@@ -22,7 +22,8 @@
+
+ # Clock inputs
+ create_clock -period "38.4 MHz"  [get_ports c5_clock2]
+-create_clock -period "250.0 MHz" [get_ports adi_rx_clock]
++# Fixed 4 MS/s LE image. Allow headroom above the RF interface rate.
++create_clock -period "80.0 MHz"  [get_ports adi_rx_clock]
+
+ # Generate the appropriate PLL clocks
+ derive_pll_clocks
 diff --git a/hdl/fpga/platforms/bladerf-micro/vhdl/bladerf-hosted.vhd b/hdl/fpga/platforms/bladerf-micro/vhdl/bladerf-hosted.vhd
-index 4818f26e..8e8907b8 100644
+index 4818f26e..7000074e 100644
 --- a/hdl/fpga/platforms/bladerf-micro/vhdl/bladerf-hosted.vhd
 +++ b/hdl/fpga/platforms/bladerf-micro/vhdl/bladerf-hosted.vhd
-@@ -181,21 +181,28 @@ architecture hosted_bladerf of bladerf is
+@@ -181,21 +181,31 @@ architecture hosted_bladerf of bladerf is
      signal wbm_wb_stb_o           : std_logic;
      signal wbm_wb_ack_i           : std_logic;
      signal wbm_wb_cyc_o           : std_logic;
 +    signal ble_iq : std_logic_vector(23 downto 0);
 +    signal ble_trigger : std_logic;
  begin
--
++    U_ble_rx : entity work.ble_rx port map (
++        clk => rx_clock, reset => rx_reset or not (rx_enable and packet_en_rx),
++        sample_valid => adc_streams(0).data_v,
++        sample_i => adc_streams(0).data_i(11 downto 0),
++        sample_q => adc_streams(0).data_q(11 downto 0),
++        packet_ready => rx_packet_ready, sop => rx_packet_control.pkt_sop,
++        eop => rx_packet_control.pkt_eop, valid => rx_packet_control.data_valid,
++        word => rx_packet_control.data
++    );
++    rx_packet_control.pkt_core_id <= x"42";
++    rx_packet_control.pkt_flags <= x"00";
+
 -    U_rx_pkt_gen : entity work.rx_packet_generator
 -        port map(
 -            rx_clock               => rx_clock,
@@ -38,29 +63,20 @@ index 4818f26e..8e8907b8 100644
 -            rx_packet_control      => rx_packet_control
 -        ) ;
 -
-+    U_ble_rx : entity work.ble_rx port map (
-+        clk => rx_clock, reset => rx_reset or not (rx_enable and packet_en_rx),
-+        sample_valid => adc_streams(0).data_v,
-+        sample_i => adc_streams(0).data_i(11 downto 0),
-+        sample_q => adc_streams(0).data_q(11 downto 0),
-+        packet_ready => rx_packet_ready, sop => rx_packet_control.pkt_sop,
-+        eop => rx_packet_control.pkt_eop, valid => rx_packet_control.data_valid,
-+        word => rx_packet_control.data
-+    );
-+    rx_packet_control.pkt_core_id <= x"42";
-+    rx_packet_control.pkt_flags <= x"00";
-+
-+    ble_trigger <= tx_packet_control.data_valid and tx_packet_control.pkt_eop
-+                   when tx_packet_control.data = x"37454C42" else '0';
++    tx_packet_ready <= '1';
++    -- TX1 consumes a trigger from the ordinary sample FIFO. A zero-filled
++    -- block keeps the DAC clocked through the final sample of the beacon.
++    ble_trigger <= dac_streams(0).data_v
++        when dac_streams(0).data_i = 55 and dac_streams(0).data_q = 177 else '0';
 +    U_ble_tx : entity work.ble_tx port map (
-+        clk => tx_clock, reset => tx_reset or not (tx_enable and packet_en_tx),
++        clk => tx_clock, reset => tx_reset or not mimo_tx_enables(0),
 +        trigger => ble_trigger, sample_tick => dac_controls(0).data_req,
-+        ready => tx_packet_ready, sample_iq => ble_iq
++        ready => open, sample_iq => ble_iq
 +    );
 
      -- ========================================================================
      -- PLLs
-@@ -543,8 +550,6 @@ begin
+@@ -543,8 +553,6 @@ begin
          exp_gpio(i) <= nios_xb_gpio_out(i) when nios_xb_gpio_oe(i) = '1' else 'Z';
      end generate;
 
@@ -69,7 +85,7 @@ index 4818f26e..8e8907b8 100644
      -- TX Submodule
      U_tx : entity work.tx
          generic map (
-@@ -614,9 +619,14 @@ begin
+@@ -614,9 +622,14 @@ begin
              dac_controls(i).data_req <= (ad9361.ch(i).dac.i.valid  or ad9361.ch(i).dac.q.valid  or tx_loopback_enabled) and
                                          mimo_tx_enables(i);
 
@@ -77,7 +93,7 @@ index 4818f26e..8e8907b8 100644
 -                ad9361.ch(i).dac.i.data  <= std_logic_vector(dac_streams(i).data_i(11 downto 0)) & "0000";
 -                ad9361.ch(i).dac.q.data  <= std_logic_vector(dac_streams(i).data_q(11 downto 0)) & "0000";
 +            if rising_edge(tx_clock) then
-+                if packet_en_tx = '1' and i = 0 then
++                if i = 0 then
 +                    ad9361.ch(i).dac.i.data <= ble_iq(23 downto 12) & "0000";
 +                    ad9361.ch(i).dac.q.data <= ble_iq(11 downto 0) & "0000";
 +                elsif dac_streams(i).data_v = '1' then

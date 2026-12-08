@@ -37,11 +37,10 @@ static int receive(struct bladerf *dev)
 
 static int beacon(struct bladerf *dev)
 {
-    uint32_t command[] = {0, 0x37454c42};
-    struct bladerf_metadata meta = {0};
-    meta.flags = BLADERF_META_FLAG_TX_NOW | BLADERF_META_FLAG_TX_BURST_START |
-                 BLADERF_META_FLAG_TX_BURST_END;
-    int status = bladerf_sync_tx(dev, command, 2, &meta, 1000);
+    /* SC16_Q11 little-endian I/Q pairs. Ahead of the waveform, one token
+       requests the FPGA beacon. The rest of this TX block is silence. */
+    static const int16_t trigger[2 * BUFFER_WORDS] = {[128] = 55, [129] = 177};
+    int status = bladerf_sync_tx(dev, trigger, BUFFER_WORDS, NULL, 1000);
     /* USB submission is asynchronous. Space successive beacons and allow the
        final transfer to complete before disabling TX. */
     struct timespec delay = {.tv_nsec = 105000000};
@@ -81,7 +80,8 @@ int main(int argc, char **argv)
         CHECK(bladerf_set_gain_mode(dev, channel, BLADERF_GAIN_FASTATTACK_AGC));
     }
     CHECK(bladerf_sync_config(dev, tx ? BLADERF_TX_X1 : BLADERF_RX_X1,
-                              BLADERF_FORMAT_PACKET_META, 16, BUFFER_WORDS, 8, 5000));
+                              tx ? BLADERF_FORMAT_SC16_Q11 : BLADERF_FORMAT_PACKET_META,
+                              16, BUFFER_WORDS, 8, 5000));
     CHECK(bladerf_enable_module(dev, channel, true));
     enabled = true;
     for (long i = 0; i < count; i++)
