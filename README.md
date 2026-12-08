@@ -4,6 +4,10 @@ bladeRF-wiphy is an open-source IEEE 802.11 compatible software defined radio VH
 
 <img align="right" src="https://nuand.com/bladeRF-wiphy-birb.png">
 
+## Bluetooth LE on channel 37
+
+This fork includes a standalone bladeRF 2.0 micro xA9 FPGA image for receiving legacy BLE advertisements and transmitting a test beacon at 2402 MHz. [Build, run, and test the BLE modem](ble/README.md)
+
 ## What is the bladeRF-wiphy project?
 The bladeRF-wiphy project is an open-source IEEE 802.11 compatible software defined radio VHDL modem. The modem is able to modulate and demodulate 802.11 packets (the protocol WiFi is based on), and run directly on the bladeRF 2.0 micro xA9’s FPGA.
 

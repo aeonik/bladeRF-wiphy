@@ -1,0 +1,89 @@
+diff --git a/hdl/fpga/platforms/bladerf-micro/bladerf-hosted.qip b/hdl/fpga/platforms/bladerf-micro/bladerf-hosted.qip
+index 2a97c1c9..e7fe7d19 100644
+--- a/hdl/fpga/platforms/bladerf-micro/bladerf-hosted.qip
++++ b/hdl/fpga/platforms/bladerf-micro/bladerf-hosted.qip
+@@ -28,7 +28,9 @@ set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip synth
+ set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip synthesis/fifo_reader.vhd]]
+ set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip synthesis/fifo_writer.vhd]]
+ set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip synthesis/set_clear_ff.vhd]]
+-set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip synthesis/rx_packet_generator.vhd]]
++foreach f {ble_lane ble_rx ble_beacon_rom ble_tx} {
++    set_global_assignment -name VHDL_FILE [file join $here vhdl ble ${f}.vhd]
++}
+ set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip trigger/trigger.vhd]]
+ set_global_assignment -name QIP_FILE  [file normalize [file join $nuand_ip pll_reset/pll_reset.qip]]
+ set_global_assignment -name VHDL_FILE [file normalize [file join $nuand_ip ps_sync/vhdl/ps_sync.vhd]]
+diff --git a/hdl/fpga/platforms/bladerf-micro/vhdl/bladerf-hosted.vhd b/hdl/fpga/platforms/bladerf-micro/vhdl/bladerf-hosted.vhd
+index 4818f26e..8e8907b8 100644
+--- a/hdl/fpga/platforms/bladerf-micro/vhdl/bladerf-hosted.vhd
++++ b/hdl/fpga/platforms/bladerf-micro/vhdl/bladerf-hosted.vhd
+@@ -181,21 +181,28 @@ architecture hosted_bladerf of bladerf is
+     signal wbm_wb_stb_o           : std_logic;
+     signal wbm_wb_ack_i           : std_logic;
+     signal wbm_wb_cyc_o           : std_logic;
++    signal ble_iq : std_logic_vector(23 downto 0);
++    signal ble_trigger : std_logic;
+ begin
+-
+-    U_rx_pkt_gen : entity work.rx_packet_generator
+-        port map(
+-            rx_clock               => rx_clock,
+-            rx_reset               => rx_reset,
+-
+-            rx_packet_ready        => rx_packet_ready,
+-
+-            rx_enable              => rx_enable,
+-            rx_packet_enable       => packet_en_rx,
+-
+-            rx_packet_control      => rx_packet_control
+-        ) ;
+-
++    U_ble_rx : entity work.ble_rx port map (
++        clk => rx_clock, reset => rx_reset or not (rx_enable and packet_en_rx),
++        sample_valid => adc_streams(0).data_v,
++        sample_i => adc_streams(0).data_i(11 downto 0),
++        sample_q => adc_streams(0).data_q(11 downto 0),
++        packet_ready => rx_packet_ready, sop => rx_packet_control.pkt_sop,
++        eop => rx_packet_control.pkt_eop, valid => rx_packet_control.data_valid,
++        word => rx_packet_control.data
++    );
++    rx_packet_control.pkt_core_id <= x"42";
++    rx_packet_control.pkt_flags <= x"00";
++
++    ble_trigger <= tx_packet_control.data_valid and tx_packet_control.pkt_eop
++                   when tx_packet_control.data = x"37454C42" else '0';
++    U_ble_tx : entity work.ble_tx port map (
++        clk => tx_clock, reset => tx_reset or not (tx_enable and packet_en_tx),
++        trigger => ble_trigger, sample_tick => dac_controls(0).data_req,
++        ready => tx_packet_ready, sample_iq => ble_iq
++    );
+
+     -- ========================================================================
+     -- PLLs
+@@ -543,8 +550,6 @@ begin
+         exp_gpio(i) <= nios_xb_gpio_out(i) when nios_xb_gpio_oe(i) = '1' else 'Z';
+     end generate;
+
+-    tx_packet_ready <= '1';
+-
+     -- TX Submodule
+     U_tx : entity work.tx
+         generic map (
+@@ -614,9 +619,14 @@ begin
+             dac_controls(i).data_req <= (ad9361.ch(i).dac.i.valid  or ad9361.ch(i).dac.q.valid  or tx_loopback_enabled) and
+                                         mimo_tx_enables(i);
+
+-            if (rising_edge(tx_clock) and dac_streams(i).data_v = '1') then
+-                ad9361.ch(i).dac.i.data  <= std_logic_vector(dac_streams(i).data_i(11 downto 0)) & "0000";
+-                ad9361.ch(i).dac.q.data  <= std_logic_vector(dac_streams(i).data_q(11 downto 0)) & "0000";
++            if rising_edge(tx_clock) then
++                if packet_en_tx = '1' and i = 0 then
++                    ad9361.ch(i).dac.i.data <= ble_iq(23 downto 12) & "0000";
++                    ad9361.ch(i).dac.q.data <= ble_iq(11 downto 0) & "0000";
++                elsif dac_streams(i).data_v = '1' then
++                    ad9361.ch(i).dac.i.data  <= std_logic_vector(dac_streams(i).data_i(11 downto 0)) & "0000";
++                    ad9361.ch(i).dac.q.data  <= std_logic_vector(dac_streams(i).data_q(11 downto 0)) & "0000";
++                end if;
+             end if;
+         end loop;
+     end process;
